@@ -264,7 +264,7 @@ function meView() {
 async function loadGroup() {
   if (!S.group) {
     S.group = await openJSON(S.groupKey, C.group);
-    if (S.group.tree) store = SheetStore(S.group.tree);
+    if (S.group.tree) { store = SheetStore(S.group.tree); tetStore = SheetTet(S.group.tree); }
   }
   return S.group;
 }
@@ -394,6 +394,7 @@ function startEdit(w) {
   $('wfTitle').textContent = 'Sửa lời chúc của bạn'; $('wfBtn').textContent = 'Cập nhật';
 }
 async function treeView() {
+  tetView().catch(() => {});
   if (!treeDrawn) { ART.tree($('tree')); treeDrawn = true; }
   try { await loadGroup(); } catch {}
   const list = await renderOrns();
@@ -425,7 +426,7 @@ function wishModal(w, c) {
   m.querySelector('.card').style.setProperty('--c', ART.mix(c, '#000000', .15));
   $('mBall').innerHTML = `<g transform="translate(32 44)">${ART.bauble(c)}</g>`; $('mBall').querySelector('.ini').textContent = (w.name || '?').charAt(0);
   $('mFrom').textContent = `Từ ${w.name}`; $('mText').textContent = w.text;
-  m.querySelector('.edit')?.remove();
+  m.querySelectorAll('.edit,.tet-on').forEach(n => n.remove());
   if (w.id && S.me && w.by === S.me.id) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'btn wide edit'; b.style.marginTop = '18px'; b.textContent = 'Sửa lời này';
     b.onclick = () => { m.classList.add('hide'); startEdit(w); $('wishForm').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); };
@@ -434,6 +435,273 @@ function wishModal(w, c) {
   m.classList.remove('hide'); m.scrollTop = 0; m.querySelector('.x').focus({ preventScroll: true });
 }
 $('modal').addEventListener('click', e => { if (e.target.closest('[data-close]')) $('modal').classList.add('hide'); });
+
+/* ---------- góc Tết: cây đào, cây quất, lì xì ---------- */
+// Lời chúc Tết nằm ở trang "Lời chúc Tết" của cùng Google Sheet: đọc bằng GET ?tree=tet, gửi bằng POST có tree:"tet".
+// Apps Script bản cũ trả về một mảng lời Noel. Khi gặp bản cũ, góc Tết không hiện lì xì và không gửi gì đi,
+// để lời Noel không lẫn sang cây đào và lời Tết không rơi vào trang Noel.
+const PLANTS = { dao: 'cây đào', quat: 'cây quất' };
+const DOI = { r: ['Tân', 'niên', 'hạnh', 'phúc', 'bình', 'an', 'tiến'], l: ['Xuân', 'nhật', 'vinh', 'hoa', 'phú', 'quý', 'lai'] };
+const ff = n => n.toFixed(1);
+const bz = (p, t) => { const u = 1 - t; return [0, 1].map(k => u * u * u * p[0][k] + 3 * u * u * t * p[1][k] + 3 * u * t * t * p[2][k] + t * t * t * p[3][k]); };
+const LocalTet = {
+  key: 'tet-wishes-v1', mem: [], local: true, ready: true,
+  async list() { try { return JSON.parse(localStorage.getItem(this.key) || '[]'); } catch { return this.mem; } },
+  async save(w) { const id = w.id || Date.now(); let all = await this.list(); const i = w.id ? all.findIndex(x => x.by === w.by && x.id === w.id) : -1; if (i >= 0) all[i] = { ...w, id }; else all = all.concat({ ...w, id }); try { localStorage.setItem(this.key, JSON.stringify(all)); } catch { this.mem = all; } },
+};
+const SheetTet = url => ({
+  ready: false,
+  async list() {
+    const r = await fetch(url + (url.includes('?') ? '&' : '?') + 'tree=tet');
+    if (!r.ok) throw new Error('list');
+    const o = await r.json();
+    // Chỉ tin câu trả lời có tree:"tet". Một mảng trơn là Apps Script bản cũ.
+    this.ready = !!o && !Array.isArray(o) && o.tree === 'tet' && Array.isArray(o.wishes);
+    if (!this.ready) throw new Error('old');
+    return o.wishes;
+  },
+  async save(w) {
+    if (!this.ready) throw new Error('old');
+    const r = await fetch(url, { method: 'POST', body: JSON.stringify({ ...w, tree: 'tet' }) });
+    const o = await r.json();
+    if (!o.ok || o.tree !== 'tet') throw new Error('save');
+  },
+});
+let tetStore = LocalTet;
+const TET_SAMPLES = [
+  { by: 'mau1', name: 'Mẫu', plant: 'dao', text: 'Lời chúc Tết mẫu: năm mới chúc Linh an khang, vui vẻ, đi đâu cũng gặp người thương.' },
+  { by: 'mau2', name: 'Mẫu', plant: 'quat', text: 'Một bao lì xì mẫu nữa trên cây quất: chúc cả năm tròn trịa, ngọt ngào như quả quất chín.' },
+];
+
+/* hình vẽ góc Tết */
+const BLOS = `<g id="tetBlos"><g fill="#f7b6c6" stroke="#ec8fab" stroke-width=".6">${[0, 72, 144, 216, 288].map(a => `<ellipse rx="3.7" ry="4.6" cy="-4.4" transform="rotate(${a})"/>`).join('')}</g><circle r="2" fill="#cf4870"/>${[0, 72, 144, 216, 288].map(a => `<circle r=".7" cy="-2.6" fill="#f5c64f" transform="rotate(${a + 36})"/>`).join('')}</g>` +
+  `<g id="tetBlos2"><g fill="#f39ab3" stroke="#e07696" stroke-width=".6">${[0, 72, 144, 216, 288].map(a => `<ellipse rx="3.5" ry="4.3" cy="-4.1" transform="rotate(${a})"/>`).join('')}</g><circle r="1.9" fill="#b8325a"/></g>`;
+function banhChung(x, y, s) {
+  const d = s * .3, e = s * .24, c = '#efe2b4';
+  const lines = [1 / 3, 2 / 3].map(k => `<path d="M${ff(x + s * k)} ${ff(y)}v${ff(s)}M${ff(x)} ${ff(y + s * k)}h${ff(s)}M${ff(x + s * k)} ${ff(y)}l${ff(d)} ${ff(-e)}M${ff(x + d * k)} ${ff(y - e * k)}h${ff(s)}M${ff(x + s)} ${ff(y + s * k)}l${ff(d)} ${ff(-e)}"/>`).join('');
+  return `<g><path d="M${ff(x)} ${ff(y)}h${ff(s)}l${ff(d)} ${ff(-e)}h${ff(-s)}z" fill="#6aa457"/><path d="M${ff(x + s)} ${ff(y)}l${ff(d)} ${ff(-e)}v${ff(s)}l${ff(-d)} ${ff(e)}z" fill="#2c5d2e"/><rect x="${ff(x)}" y="${ff(y)}" width="${ff(s)}" height="${ff(s)}" fill="#3f7c3b"/>` +
+    `<g stroke="${c}" stroke-width="1.6" fill="none" stroke-linecap="round">${lines}</g>` +
+    `<rect x="${ff(x + s / 2 - s * .13)}" y="${ff(y + s / 2 - s * .13)}" width="${ff(s * .26)}" height="${ff(s * .26)}" transform="rotate(45 ${ff(x + s / 2)} ${ff(y + s / 2)})" fill="#d23a2f" stroke="#f2c95a" stroke-width="1"/></g>`;
+}
+// Cây đào, khung 300 x 440. Mỗi nhánh là một đường cong bậc ba: 4 điểm và độ dày.
+// Chỗ treo lì xì nằm ở đầu nhánh, xếp so le để tên người gửi không che bao bên cạnh.
+const DAO_B = [
+  [[150, 388], [142, 346], [160, 300], [150, 256], 16],
+  [[150, 256], [118, 240], [98, 222], [86, 204], 9], [[86, 204], [70, 186], [56, 168], [46, 150], 6], [[46, 150], [40, 140], [30, 128], [18, 120], 3],
+  [[150, 256], [182, 240], [202, 222], [214, 204], 9], [[214, 204], [230, 186], [244, 168], [254, 150], 6], [[254, 150], [260, 140], [270, 128], [282, 120], 3],
+  [[146, 304], [110, 292], [62, 274], [34, 262], 6], [[34, 262], [26, 258], [16, 252], [6, 248], 3],
+  [[154, 300], [190, 290], [238, 274], [266, 262], 6], [[266, 262], [274, 258], [284, 252], [294, 248], 3],
+  [[150, 256], [142, 212], [158, 180], [150, 150], 9], [[150, 150], [146, 120], [154, 80], [150, 46], 5], [[150, 46], [149, 36], [152, 26], [150, 14], 2],
+  [[150, 166], [130, 146], [116, 122], [105, 98], 5], [[150, 156], [170, 136], [184, 120], [195, 98], 5],
+  [[105, 98], [100, 86], [92, 76], [82, 64], 2.5], [[195, 98], [200, 86], [208, 76], [218, 64], 2.5],
+  [[86, 204], [76, 214], [62, 220], [48, 218], 3], [[214, 204], [224, 214], [238, 220], [252, 218], 3],
+  [[150, 206], [132, 196], [122, 182], [118, 168], 3], [[150, 196], [168, 188], [178, 176], [182, 164], 3],
+];
+const DAO_SLOTS = [[105, 98], [195, 98], [150, 150], [46, 150], [254, 150], [86, 204], [214, 204], [150, 46], [34, 262], [266, 262]];
+const QUAT_SLOTS = [[115, 80], [205, 80], [160, 150], [60, 134], [260, 134], [105, 190], [215, 190], [160, 54], [62, 232], [258, 232]];
+function daoArt(svg) {
+  const R = ART.rnd(77);
+  let s = `<defs>${BLOS}<linearGradient id="tetPot" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#b8372f"/><stop offset="1" stop-color="#7c2023"/></linearGradient></defs>`;
+  s += `<ellipse cx="150" cy="432" rx="124" ry="10" fill="rgba(155,44,53,.12)"/>`;
+  s += DAO_B.map(([a, b, c, d, w]) => `<path d="M${a}C${b} ${c} ${d}" stroke="#5b3a2c" stroke-width="${w}" fill="none" stroke-linecap="round"/>`).join('');
+  s += DAO_B.filter(b => b[4] > 5).map(([a, b, c, d, w]) => `<path d="M${a}C${b} ${c} ${d}" stroke="#80573f" stroke-width="${ff(w * .3)}" fill="none" stroke-linecap="round" transform="translate(-${ff(w * .2)} 0)"/>`).join('');
+  let fl = '';
+  DAO_B.forEach((b, k) => {
+    if (k === 0) return;
+    const len = Math.hypot(b[3][0] - b[0][0], b[3][1] - b[0][1]) * 1.15, n = Math.round(len / 6) + 3;
+    for (let j = 0; j < n; j++) {
+      const t = .1 + .9 * (j / Math.max(1, n - 1)), [x, y] = bz(b, t), sc = .8 + R() * .6;
+      fl += `<use href="#tetBlos${R() < .35 ? '2' : ''}" transform="translate(${ff(x + (R() - .5) * 26)} ${ff(y + (R() - .5) * 22)}) rotate(${Math.round(R() * 72)}) scale(${ff(sc)})"/>`;
+      if (R() < .35) fl += `<ellipse cx="${ff(x + (R() - .5) * 26)}" cy="${ff(y + (R() - .5) * 22)}" rx="2.2" ry="3" fill="#e2668b" transform="rotate(${Math.round(R() * 60 - 30)} ${ff(x)} ${ff(y)})"/>`;
+    }
+  });
+  s += fl;
+  s += `<path d="M104 378h92l-10 52h-72z" fill="url(#tetPot)"/><rect x="98" y="370" width="104" height="12" rx="6" fill="#d9a84f"/><path d="M106 396h88" stroke="#e9c06a" stroke-width="2"/><circle cx="150" cy="410" r="9" fill="none" stroke="#e9c06a" stroke-width="2"/>`;
+  s += banhChung(214, 400, 30) + banhChung(248, 406, 24);
+  s += `<g id="tetDaoL"></g>`;
+  svg.innerHTML = s;
+}
+function quatArt(svg) {
+  const R = ART.rnd(31);
+  let s = `<defs><radialGradient id="tetFruit" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#ffd27a"/><stop offset=".5" stop-color="#f59a2a"/><stop offset="1" stop-color="#c8610f"/></radialGradient>` +
+    `<linearGradient id="tetJar" x1="0" x2="1"><stop offset="0" stop-color="#e9e2d3"/><stop offset=".5" stop-color="#fffaf0"/><stop offset="1" stop-color="#ddd3bf"/></linearGradient></defs>`;
+  s += `<ellipse cx="160" cy="372" rx="132" ry="10" fill="rgba(155,44,53,.12)"/>`;
+  s += `<path d="M160 304V262M160 284l-18-22M160 280l20-24" stroke="#5b3a2c" stroke-width="8" stroke-linecap="round" fill="none"/>`;
+  s += `<ellipse cx="160" cy="158" rx="124" ry="108" fill="#2b5e36"/>`;
+  const inside = (x, y, k) => ((x - 160) / (124 * k)) ** 2 + ((y - 158) / (108 * k)) ** 2 <= 1;
+  const greens = ['#2a5c35', '#2f6b3d', '#3e8048', '#4f9455', '#5ea562'];
+  let lv = '';
+  for (let n = 0; n < 230;) {
+    const x = 30 + R() * 260, y = 44 + R() * 228; if (!inside(x, y, 1.03)) continue; n++;
+    const up = 1 - (y - 50) / 220, c = greens[Math.min(4, Math.max(0, Math.floor(up * 3.2 + R() * 2)))];
+    lv += `<ellipse cx="${ff(x)}" cy="${ff(y)}" rx="8" ry="3.8" fill="${c}" transform="rotate(${Math.round(R() * 180)} ${ff(x)} ${ff(y)})"/>`;
+  }
+  s += lv;
+  let fr = '';
+  for (let n = 0; n < 34;) {
+    const x = 44 + R() * 232, y = 60 + R() * 200; if (!inside(x, y, .93)) continue; n++;
+    const r = 6 + R() * 2.4;
+    fr += `<circle cx="${ff(x)}" cy="${ff(y)}" r="${ff(r)}" fill="url(#tetFruit)"/><circle cx="${ff(x + .5)}" cy="${ff(y - r + 1)}" r="1.4" fill="#3e6b2f"/>`;
+  }
+  s += fr;
+  s += `<path d="M102 300h116c4 30-6 58-34 66h-48c-28-8-38-36-34-66z" fill="url(#tetJar)"/><rect x="96" y="294" width="128" height="12" rx="6" fill="#3c62a8"/>` +
+    `<path d="M108 322c10 8 20 8 26 0s16-8 26 0 20 8 26 0 16-8 26 0" stroke="#3c62a8" stroke-width="2.4" fill="none"/><path d="M118 350h84" stroke="#3c62a8" stroke-width="1.6"/><circle cx="160" cy="338" r="6" fill="none" stroke="#3c62a8" stroke-width="1.6"/>`;
+  s += banhChung(30, 340, 30) + banhChung(66, 346, 24);
+  s += `<g id="tetQuatL"></g>`;
+  svg.innerHTML = s;
+}
+function lxBody(ini) {
+  return `<rect x="-17" y="0" width="34" height="46" rx="5" fill="#d23a2f" stroke="#a8241f" stroke-width="1"/><rect x="-13.5" y="3.5" width="27" height="39" rx="3" fill="none" stroke="#f2c95a" stroke-width="1"/>` +
+    `<path d="M-17 5l17 13 17-13" fill="none" stroke="#a8241f" stroke-width="1.4"/><circle cy="27" r="9" fill="#f6d27a" stroke="#e0a93c" stroke-width="1"/>` +
+    `<text class="ini" y="31.2" text-anchor="middle">${ini}</text>`;
+}
+function envelope(w, plant, i, fresh) {
+  const S0 = plant === 'dao' ? DAO_SLOTS : QUAT_SLOTS;
+  const lap = Math.floor(i / S0.length), [sx, sy] = S0[i % S0.length];
+  const x = sx + (lap ? [22, -22, 0, 22, -22][(lap - 1) % 5] : 0), y = sy + (lap ? [20, 20, -22, -20, -20][(lap - 1) % 5] : 0);
+  const g = document.createElementNS(NS, 'g');
+  g.setAttribute('class', 'lx' + (fresh ? ' drop' : '')); g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button');
+  g.setAttribute('aria-label', `Lì xì của ${w.name}, trên ${PLANTS[plant]}`); g.setAttribute('transform', `translate(${ff(x)} ${ff(y)})`);
+  g.dataset.y = y;
+  // Nhãn ngắn là tên gọi (chữ cuối), tên đầy đủ hiện khi mở lì xì.
+  const nm = (w.name || '?').trim().split(/\s+/).pop().slice(0, 10), lw = 16 + nm.length * 7.4;
+  g.innerHTML = `<g class="sw" style="--d:${ff((i * .41) % 2)}s"><rect class="hit" x="-26" y="-2" width="52" height="92" fill="transparent"/><line y2="14" stroke="#c9944a" stroke-width="1.2"/><circle r="2" fill="#c9944a"/>` +
+    `<g transform="translate(0 14)">${lxBody('')}</g><g class="lab"><rect x="${ff(-lw / 2)}" y="64" width="${ff(lw)}" height="21" rx="10.5"/><text y="79" text-anchor="middle"></text></g></g>`;
+  g.querySelector('.ini').textContent = nm.charAt(0);
+  g.querySelector('.lab text').textContent = nm;
+  const openIt = () => tetModal(w, plant);
+  g.addEventListener('click', openIt);
+  g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openIt(); } });
+  return g;
+}
+
+/* khung, câu đối, form */
+const TET_CSS =
+  '.tet{margin-top:44px;scroll-margin-top:24px}' +
+  '.tet-jump{align-self:center;margin:12px auto 0;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid #f3d0c2;background:rgba(255,253,249,.92);color:#b8325a;font-weight:800;font-size:14px;box-shadow:var(--soft)}' +
+  '.tet-jump svg{width:18px;height:18px}' +
+  '.tet-box{position:relative;margin:18px -8px 0;padding:14px 6px 8px;border-radius:32px;overflow:hidden;background:radial-gradient(120% 60% at 50% 0%,#fff8f0,#fbe5d9 75%);border:1px solid #f3d6c6;box-shadow:var(--soft);display:grid;grid-template-columns:44px minmax(0,1fr) 44px;column-gap:4px;row-gap:6px}' +
+  '.tet-box svg{display:block;width:100%;height:auto;overflow:visible}' +
+  '.tet-plant{margin:0;position:relative;z-index:1}' +
+  '.tet-plant figcaption{margin-top:-2px;text-align:center;font:700 26px/1.1 var(--script);color:#b8325a}' +
+  '.tet-dao{grid-column:2;grid-row:1}.tet-quat{grid-column:1/-1;grid-row:2;padding:0 6px}' +
+  '.doi{grid-row:1;align-self:start;position:relative;z-index:1;margin:10px 0 0;padding:14px 0;list-style:none;display:flex;flex-direction:column;align-items:center;gap:2px;border-radius:6px;background:linear-gradient(180deg,#d8433a,#b3261f);box-shadow:inset 0 0 0 2px #b3261f,inset 0 0 0 3px #f2c95a,0 6px 14px rgba(155,44,53,.22)}' +
+  '.doi.l{grid-column:1}.doi.r{grid-column:3}' +
+  '.doi::before,.doi::after{content:"";position:absolute;left:-5px;right:-5px;height:6px;border-radius:3px;background:#6b4330}.doi::before{top:-3px}.doi::after{bottom:-3px}' +
+  '.doi li{font:700 16px/1.6 var(--script);color:#fbd97c;white-space:nowrap;text-shadow:0 1px 0 rgba(90,20,15,.35)}' +
+  '.tet-petals{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}' +
+  '.tet-petals i{position:absolute;top:-16px;left:var(--x);width:var(--s);height:calc(var(--s) * .8);border-radius:80% 0 80% 0;background:linear-gradient(135deg,#fbd0dc,#f08aa7);opacity:.85;animation:tetFall var(--t) linear var(--dl) infinite}' +
+  '@keyframes tetFall{0%{top:-16px;transform:translateX(0) rotate(0)}100%{top:102%;transform:translateX(var(--dx)) rotate(560deg)}}' +
+  '.lx{cursor:pointer;outline:none}.lx .sw{transform-box:fill-box;transform-origin:50% 0;animation:sway 3s ease-in-out infinite alternate;animation-delay:var(--d,0s)}' +
+  '.lx.drop .sw{animation:drop 1s cubic-bezier(.3,1.5,.5,1) both}' +
+  '.lx .ini,.tet-env .ini{font:700 12px var(--sans);fill:#b3261f}' +
+  '.lx .lab rect{fill:#fffdf9;stroke:#f3d0c2}.lx .lab text{font:800 12.5px var(--sans);fill:#9b2c35}' +
+  '.lx:focus-visible .lab rect{stroke:#e2b25f;stroke-width:3}' +
+  '.tet-form .sprig svg{display:block;width:52px;height:auto;margin:0 auto}' +
+  '.tet-pick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 14px}' +
+  '.tet-pick button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;border-radius:18px;border:1.5px solid var(--line);background:#fff;font-weight:800;color:var(--ink)}' +
+  '.tet-pick button svg{width:22px;height:22px;flex:none}' +
+  '.tet-pick button[aria-pressed=true]{border-color:#e07696;background:#fff1f4;color:#b8325a;box-shadow:0 0 0 3px rgba(240,138,167,.25)}' +
+  '.tet-btn{background:linear-gradient(180deg,#dd4b3f,#b3261f)}' +
+  '.modal .tet-on{margin:2px 0 0;text-align:center;color:var(--muted);font-size:14px}' +
+  '@media(prefers-reduced-motion:reduce){.tet-petals{display:none}.lx .sw{animation:none}}';
+const ICON_BLOS = `<svg viewBox="-10 -10 20 20" aria-hidden="true"><g fill="#f7b6c6" stroke="#e07696" stroke-width=".8">${[0, 72, 144, 216, 288].map(a => `<ellipse rx="3.8" ry="4.8" cy="-4.4" transform="rotate(${a})"/>`).join('')}</g><circle r="2.2" fill="#cf4870"/></svg>`;
+const ICON_FRUIT = `<svg viewBox="-10 -10 20 20" aria-hidden="true"><ellipse cx="4" cy="-7" rx="4.5" ry="2.2" fill="#3e8048" transform="rotate(-25 4 -7)"/><circle r="7.5" cy="1.5" fill="#f59a2a"/><circle cx="-2.5" cy="-1.5" r="2" fill="#ffd27a"/></svg>`;
+let tetBuilt = false, tetPlant = 'dao', tetEditing = null, tetOk = false;
+function buildTet() {
+  tetBuilt = true;
+  document.head.append(Object.assign(document.createElement('style'), { textContent: TET_CSS }));
+  const lede = document.querySelector('#v-tree .lede');
+  const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'tet-jump';
+  jump.innerHTML = ICON_BLOS + '<span>Có góc Tết ở cuối trang</span>';
+  jump.onclick = () => $('tet').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  lede.after(jump);
+  const sec = document.createElement('section'); sec.className = 'tet'; sec.id = 'tet'; sec.setAttribute('aria-label', 'Góc Tết');
+  const doi = side => `<ul class="doi ${side}" aria-label="${DOI[side].join(' ')}">${DOI[side].map(t => `<li>${t}</li>`).join('')}</ul>`;
+  sec.innerHTML =
+    `<h2 class="script">Chúc mừng năm mới</h2><p class="lede">Mỗi bao lì xì là một lời chúc Tết gửi ${C.from || 'Linh'}. Chạm vào để đọc.</p>` +
+    `<div class="tet-box">${doi('l')}` +
+    `<figure class="tet-plant tet-dao"><svg id="tetDao" viewBox="0 0 300 440" role="img" aria-label="Cây đào treo lì xì lời chúc"></svg><figcaption>Cây đào</figcaption></figure>` +
+    `${doi('r')}<figure class="tet-plant tet-quat"><svg id="tetQuat" viewBox="0 0 320 380" role="img" aria-label="Cây quất treo lì xì lời chúc"></svg><figcaption>Cây quất</figcaption></figure>` +
+    `<div class="tet-petals" aria-hidden="true"></div></div>` +
+    `<form class="card wish-form tet-form" id="tetForm"><div class="sprig">${ICON_BLOS}</div>` +
+    `<h3 class="script" id="tfTitle">Viết lời chúc Tết</h3><p class="hint">Lời chúc của bạn sẽ thành một bao lì xì mang tên bạn.</p>` +
+    `<label class="hide" for="tetText">Lời chúc Tết</label><textarea id="tetText" maxlength="5000" placeholder="Năm mới mình chúc ${C.from || 'Linh'}..."></textarea>` +
+    `<p class="hint">Treo lên cây nào?</p><div class="tet-pick" role="group" aria-label="Chọn cây">` +
+    `<button type="button" data-plant="dao" aria-pressed="true">${ICON_BLOS}Cây đào</button><button type="button" data-plant="quat" aria-pressed="false">${ICON_FRUIT}Cây quất</button></div>` +
+    `<button class="btn wide tet-btn" type="submit" id="tfBtn">Treo lì xì</button><p class="hint" id="tfNote"></p></form>`;
+  $('wishForm').after(sec);
+  daoArt($('tetDao')); quatArt($('tetQuat'));
+  if (!reduce) {
+    const R = ART.rnd(5);
+    sec.querySelector('.tet-petals').innerHTML = Array.from({ length: 16 }, () =>
+      `<i style="--x:${Math.round(R() * 96)}%;--s:${ff(7 + R() * 6)}px;--t:${ff(9 + R() * 8)}s;--dl:${ff(-R() * 16)}s;--dx:${Math.round((R() - .3) * 90)}px"></i>`).join('');
+  }
+  sec.querySelectorAll('.tet-pick button').forEach(b => b.addEventListener('click', () => pickPlant(b.dataset.plant)));
+  $('tetForm').addEventListener('submit', sendTet);
+}
+function pickPlant(p) {
+  tetPlant = PLANTS[p] ? p : 'dao';
+  document.querySelectorAll('.tet-pick button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.plant === tetPlant)));
+}
+function newTet() { tetEditing = null; $('tfTitle').textContent = 'Viết lời chúc Tết'; $('tfBtn').textContent = 'Treo lì xì'; }
+function editTet(w) {
+  tetEditing = w; pickPlant(w.plant); $('tetText').value = w.text; $('tfNote').textContent = '';
+  $('tfTitle').textContent = 'Sửa lời chúc Tết của bạn'; $('tfBtn').textContent = 'Cập nhật';
+}
+async function renderTet(fresh) {
+  let list = [];
+  tetOk = true;
+  try { list = await tetStore.list(); }
+  catch (e) { tetOk = false; $('tfNote').textContent = e.message === 'old' ? 'Góc Tết sắp mở, bạn quay lại sau một chút nhé.' : 'Chưa tải được lời chúc Tết, bạn thử lại sau nhé.'; }
+  if (C.demo) list = TET_SAMPLES.concat(list);
+  const per = { dao: 0, quat: 0 }, out = { dao: [], quat: [] };
+  list.forEach(w => { const p = PLANTS[w.plant] ? w.plant : 'dao'; out[p].push(envelope(w, p, per[p]++, !!fresh && w.by === fresh.by && w.text === fresh.text)); });
+  for (const [p, id] of [['dao', 'tetDaoL'], ['quat', 'tetQuatL']]) {
+    const g = $(id); g.innerHTML = '';
+    out[p].sort((a, b) => a.dataset.y - b.dataset.y).forEach(n => g.append(n));
+  }
+  $('tfBtn').disabled = !tetOk;
+  if (tetOk) $('tfNote').textContent = tetStore.local ? 'Bản xem thử: lời chúc chỉ lưu trên máy này.' : '';
+  return list;
+}
+async function tetView() {
+  if (!tetBuilt) buildTet();
+  try { await loadGroup(); } catch {}
+  await renderTet();
+}
+async function sendTet(e) {
+  e.preventDefault();
+  if (!tetOk) { $('tfNote').textContent = 'Góc Tết chưa sẵn sàng, bạn thử lại sau nhé.'; return; }
+  const text = $('tetText').value.trim();
+  if (text.length < 2) { $('tfNote').textContent = 'Bạn viết vài chữ trước đã nha.'; return; }
+  const btn = $('tfBtn'); btn.disabled = true;
+  try {
+    const w = { by: S.me.id, name: S.me.short, plant: tetPlant, text }, was = tetEditing;
+    if (was?.id) w.id = was.id;
+    await tetStore.save(w);
+    $('tetText').value = ''; newTet();
+    await renderTet(w);
+    $('tfNote').textContent = was ? 'Đã cập nhật lời chúc Tết rồi nè!' : `Đã treo lì xì lên ${PLANTS[w.plant]} rồi nè! Bạn viết thêm lời nữa cũng được.`;
+    $(w.plant === 'quat' ? 'tetQuat' : 'tetDao').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+  } catch { $('tfNote').textContent = 'Chưa lưu được, bạn thử lại nhé.'; }
+  finally { btn.disabled = !tetOk; }
+}
+function tetModal(w, plant) {
+  const m = $('modal');
+  m.querySelector('.card').style.setProperty('--c', '#b3261f');
+  $('mBall').innerHTML = `<g class="tet-env" transform="translate(32 4) scale(1.45)">${lxBody('')}</g>`;
+  $('mBall').querySelector('.ini').textContent = (w.name || '?').trim().split(/\s+/).pop().charAt(0);
+  $('mFrom').textContent = `Từ ${w.name}`; $('mText').textContent = w.text;
+  m.querySelectorAll('.edit,.tet-on').forEach(n => n.remove());
+  const on = document.createElement('p'); on.className = 'tet-on'; on.textContent = `Lì xì trên ${PLANTS[plant]}`; $('mFrom').after(on);
+  if (w.id && S.me && w.by === S.me.id && tetOk) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn wide edit'; b.style.marginTop = '18px'; b.textContent = 'Sửa lời này';
+    b.onclick = () => { m.classList.add('hide'); editTet(w); $('tetForm').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); };
+    m.querySelector('.mcard').append(b);
+  }
+  m.classList.remove('hide'); m.scrollTop = 0; m.querySelector('.x').focus({ preventScroll: true });
+}
 
 /* ---------- phím tắt ---------- */
 addEventListener('keydown', e => {
